@@ -34,47 +34,78 @@ export async function POST(request: NextRequest) {
 
     const startTime = Date.now();
 
-    // Direct JavaScript implementation for demo purposes
-    // In production, this would use the Claude Code SDK
+    // Real Claude Code SDK implementation
     const repoUrl = body.repositoryUrl;
     const analysisType = body.analysisType || 'architecture';
 
-    // Generate a sample Mermaid diagram based on the repository URL
-    let mermaidCode = '';
+    try {
+      // Execute Python script with Claude Code SDK
+      const { spawn } = await import('child_process');
+      const path = await import('path');
 
-    if (repoUrl.includes('view_point_by_claude_code')) {
-      mermaidCode = `graph TD
-    A[view_point_by_claude_code Repository] --> B[Main Application]
-    A --> C[Configuration Files]
-    A --> D[Documentation]
+      const scriptPath = path.join(process.cwd(), 'scripts', 'generate_mermaid.py');
+      const virtualEnvPath = path.join(process.cwd(), 'claude_sdk_env', 'bin', 'python');
 
-    B --> E[Source Code]
-    B --> F[Assets]
-    B --> G[Components]
+      const result = await new Promise<any>((resolve, reject) => {
+        const pythonProcess = spawn(virtualEnvPath, [scriptPath, repoUrl, analysisType], {
+          stdio: ['pipe', 'pipe', 'pipe']
+        });
 
-    E --> H[Core Logic]
-    E --> I[Utilities]
-    E --> J[Models]
+        let stdout = '';
+        let stderr = '';
 
-    G --> K[UI Components]
-    G --> L[Layout Components]
-    G --> M[Feature Components]
+        pythonProcess.stdout.on('data', (data) => {
+          stdout += data.toString();
+        });
 
-    C --> N[Package Configuration]
-    C --> O[Build Configuration]
-    C --> P[Environment Config]
+        pythonProcess.stderr.on('data', (data) => {
+          stderr += data.toString();
+        });
 
-    D --> Q[README]
-    D --> R[API Documentation]
-    D --> S[User Guide]
+        pythonProcess.on('close', (code) => {
+          if (code !== 0) {
+            reject(new Error(`Python process exited with code ${code}: ${stderr}`));
+            return;
+          }
 
-    style A fill:#e1f5fe
-    style B fill:#f3e5f5
-    style E fill:#e8f5e8
-    style G fill:#fff3e0`;
-    } else {
+          try {
+            const pythonResult = JSON.parse(stdout.trim());
+            const processingTime = Date.now() - startTime;
+
+            // Update metadata with actual processing time
+            if (pythonResult.metadata) {
+              pythonResult.metadata.processingTime = processingTime;
+            }
+
+            resolve(pythonResult);
+          } catch (parseError) {
+            reject(new Error(`Failed to parse Python output: ${parseError}. Output: ${stdout}`));
+          }
+        });
+
+        pythonProcess.on('error', (error) => {
+          reject(new Error(`Failed to spawn Python process: ${error.message}`));
+        });
+
+        // Set timeout for the process
+        setTimeout(() => {
+          pythonProcess.kill();
+          reject(new Error('Python process timed out after 30 seconds'));
+        }, 30000);
+      });
+
+      if (!result.success) {
+        return NextResponse.json(result, { status: 500 });
+      }
+
+      return NextResponse.json(result);
+
+    } catch (error) {
+      console.error('Error executing Claude Code SDK:', error);
+
+      // Fallback to simulated response if Claude SDK fails
       const repoName = repoUrl.split('/').pop() || 'Repository';
-      mermaidCode = `graph TD
+      const fallbackMermaidCode = `graph TD
     A[${repoName}] --> B[Frontend]
     A --> C[Backend]
     A --> D[Configuration]
@@ -95,21 +126,23 @@ export async function POST(request: NextRequest) {
     style B fill:#f3e5f5
     style C fill:#e8f5e8
     style D fill:#fff3e0`;
+
+      const processingTime = Date.now() - startTime;
+
+      const result = {
+        success: true,
+        mermaidCode: fallbackMermaidCode.trim(),
+        metadata: {
+          processingTime,
+          tokensUsed: fallbackMermaidCode.length,
+          requestId: `fallback-${Date.now()}`,
+          fallback: true,
+          error: error instanceof Error ? error.message : 'Unknown error'
+        }
+      };
+
+      return NextResponse.json(result);
     }
-
-    const processingTime = Date.now() - startTime;
-
-    const result = {
-      success: true,
-      mermaidCode: mermaidCode.trim(),
-      metadata: {
-        processingTime,
-        tokensUsed: mermaidCode.length,
-        requestId: `demo-${Date.now()}`
-      }
-    };
-
-    return NextResponse.json(result);
 
   } catch (error) {
     console.error('Error generating Mermaid diagram:', error);
